@@ -1,0 +1,57 @@
+{
+  "name": "@voxelkloud/wasm-build",
+  "version": "0.1.0",
+  "description": "Build a streamable octree in the browser from a LAS or LAZ file with no index \u2014 the voxelkloud converter's own partitioner, compiled to wasm.",
+  "license": "MIT",
+  "keywords": [
+    "point-cloud",
+    "lidar",
+    "las",
+    "laz",
+    "octree",
+    "wasm",
+    "rust"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/voxelkloud/wasm-build.git"
+  },
+  "homepage": "https://github.com/voxelkloud/voxelkloud",
+  "bugs": {
+    "url": "https://github.com/voxelkloud/voxelkloud/issues"
+  },
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./voxelkloud_wasm_build_bg.wasm": "./dist/voxelkloud_wasm_build_bg.wasm"
+  },
+  "files": [
+    "dist",
+    "THIRD-PARTY-NOTICES.md"
+  ],
+  "scripts": {
+    "build:wasm": "cargo build --target wasm32-unknown-unknown --release && wasm-bindgen target/wasm32-unknown-unknown/release/voxelkloud_wasm_build.wasm --target web --out-dir src/generated && mkdir -p dist && cp src/generated/voxelkloud_wasm_build_bg.wasm dist/",
+    "build": "pnpm run build:wasm && tsup",
+    "test": "node scripts/with-wasm.mjs vitest run",
+    "typecheck": "node scripts/with-wasm.mjs tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.2.0",
+    "tsup": "^8.3.5",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "dependencies": {
+    "@voxelkloud/core": "workspace:*"
+  }
+}

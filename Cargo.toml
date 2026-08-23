@@ -1,0 +1,38 @@
+[package]
+name = "voxelkloud-wasm-build"
+version = "0.0.0"
+edition = "2021"
+description = "Build an octree in the browser: a LAS or LAZ file with no index in, a streamable tree out. The converter's own core, compiled to wasm."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# THE SAME CODE THE CLI RUNS. `voxelkloud convert` and this package partition
+# points with one function, so a cloud built in the browser and the same cloud
+# built on a workstation are the same tree — not two implementations that agree
+# until they do not.
+#
+# `default-features = false` drops the manifest formats and their JSON, which a
+# single-file reader has no use for; `laz` is what brings `build`, `read` and
+# `record`. The modules that touch the filesystem — `convert`, `write`, and the
+# disk-spilling half of `build` — are gated out by that same choice.
+voxelkloud-io = { path = "../../crates/voxelkloud-io", version = "0.1.0", default-features = false, features = ["laz"] }
+
+# Decoding the input. The same laz-rs version the CLI and @voxelkloud/wasm-codecs
+# use, so cargo unifies it rather than linking two copies.
+laz = { version = "0.13", default-features = false }
+
+wasm-bindgen = "=0.2.127"
+
+# Only for `js_sys::Function`: the progress callback. A build never yields, so
+# progress has to be PUSHED from inside it — a JS timer cannot fire while wasm
+# is running.
+js-sys = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
