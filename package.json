@@ -1,6 +1,6 @@
 {
   "name": "@voxelkloud/wasm-build",
-  "version": "0.2.1",
+  "version": "0.5.0",
   "description": "Build a streamable octree in the browser from a LAS, LAZ, E57, PLY, PCD or XYZ file with no index \u2014 the voxelkloud converter's own partitioner, compiled to wasm.",
   "license": "MIT",
   "keywords": [
