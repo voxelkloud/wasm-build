@@ -20,7 +20,7 @@ crate-type = ["cdylib", "rlib"]
 # disk-spilling half of `build` — are gated out by that same choice.
 # `e57` rides along for the same reason `laz` does: the file a person drops on
 # the page and the file the CLI converts go through one reader, not two.
-voxelkloud-io = { path = "../../crates/voxelkloud-io", version = "0.1.0", default-features = false, features = ["laz", "e57"] }
+voxelkloud-io = { version = "0.5.1", default-features = false, features = ["laz", "e57"] }
 
 # Decoding the input. The same laz-rs version the CLI and @voxelkloud/wasm-codecs
 # use, so cargo unifies it rather than linking two copies.
