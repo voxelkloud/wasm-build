@@ -1,9 +1,11 @@
 //! The formats that are not LAS.
 //!
-//! PLY, PCD and XYZ have nothing structurally in common with each other or with
-//! LAS — one is a header of property declarations, one a header of parallel
-//! field arrays, one is numbers separated by spaces. What they share is that
-//! nobody indexed them, which is the whole reason this tier exists.
+//! PLY, PCD, XYZ and E57 have nothing structurally in common with each other or
+//! with LAS — one is a header of property declarations, one a header of
+//! parallel field arrays, one is numbers separated by spaces, and one is an XML
+//! section at the end of the file over bitpacked binary sections. What they
+//! share is that nobody indexed them, which is the whole reason this tier
+//! exists.
 //!
 //! **They all become LAS records.** Not because LAS is special, but because the
 //! rest of the pipeline already speaks it: the partitioner reads a position at
@@ -15,6 +17,7 @@
 //! So each parser fills a [`ParsedPoints`] and [`to_las_records`] writes the
 //! LAS point format that fits: 2 when there is colour, 0 when there is not.
 
+pub mod e57;
 pub mod pcd;
 pub mod ply;
 pub mod xyz;
@@ -31,6 +34,10 @@ pub struct ParsedPoints {
     /// 16-bit per channel, already widened from 8-bit if that is what was read.
     pub rgb: Option<Vec<[u16; 3]>>,
     pub intensity: Option<Vec<u16>>,
+    /// Which part of the source a point came from, for a format that holds more
+    /// than one. Only E57 does: its scans become LAS point source ids, so a
+    /// merged cloud can still be told apart by where it was measured.
+    pub source_id: Option<Vec<u16>>,
 }
 
 impl ParsedPoints {
@@ -41,6 +48,7 @@ impl ParsedPoints {
             z: Vec::with_capacity(n),
             rgb: None,
             intensity: None,
+            source_id: None,
         }
     }
 
@@ -109,6 +117,12 @@ pub fn to_las_records(points: &ParsedPoints) -> LasRecords {
         if let Some(intensity) = &points.intensity {
             record[12..14].copy_from_slice(&intensity[i].to_le_bytes());
         }
+        // Point source id, which formats 0 and 2 keep at byte 18. Zero — what
+        // the field means when nothing filled it — for every format that has
+        // no notion of a source.
+        if let Some(source_id) = &points.source_id {
+            record[18..20].copy_from_slice(&source_id[i].to_le_bytes());
+        }
         // Byte 14 is the return-number bit field. A synthesised record claims
         // one return of one, which is what every reader assumes of a format
         // that does not carry returns at all.
@@ -167,6 +181,7 @@ pub enum Kind {
     Ply,
     Pcd,
     Xyz,
+    E57,
 }
 
 /// Sniff the format.
@@ -178,6 +193,9 @@ pub enum Kind {
 pub fn sniff(bytes: &[u8]) -> Option<Kind> {
     if bytes.len() >= 4 && &bytes[0..4] == b"LASF" {
         return Some(Kind::Las);
+    }
+    if voxelkloud_io::e57::is_e57(bytes) {
+        return Some(Kind::E57);
     }
     if bytes.len() >= 3 && &bytes[0..3] == b"ply" {
         return Some(Kind::Ply);

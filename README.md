@@ -1,8 +1,15 @@
 # @voxelkloud/wasm-build
 
 Build a streamable octree in the browser, from a file that has none: LAS, LAZ,
-PLY, PCD or XYZ — and write one back out as a COPC. Part of
-[voxelkloud](../../README.md). 338 KB, 122 KB gzipped.
+E57, PLY, PCD or XYZ — and write one back out as a COPC. Part of
+[voxelkloud](../../README.md). 565 KB, 206 KB gzipped — fetched when a build
+actually starts, not when the page loads.
+
+E57 is most of that weight: its reader and the XML parser under it take a 338
+KB / 122 KB module to 565 KB / 206 KB. Worth it because it is the
+SAME reader `voxelkloud convert` runs — a scan indexed in a tab and the same
+scan indexed on a workstation are one implementation, not two that agree until
+they do not.
 
 ```sh
 npm install @voxelkloud/wasm-build

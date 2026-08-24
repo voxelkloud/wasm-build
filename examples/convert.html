@@ -1,70 +1,181 @@
 <!doctype html>
 <meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>voxelkloud — convert in the page</title>
 <!--
-  Drop a point cloud in, get a COPC out. Nothing is uploaded.
+  Drop a point cloud in, get one that streams out. Nothing is uploaded.
 
-  This is the whole of Task C5 in one file: the same partitioner the CLI runs,
-  compiled to wasm, plus the COPC writer behind it. A scan that cannot leave the
-  building can still be turned into something that streams.
+  Task C5 in one file: the same partitioner `voxelkloud convert` runs, compiled
+  to wasm, plus the COPC writer behind it. A scan that cannot leave the building
+  can still be turned into something a browser opens.
 
   Serve this directory over HTTP — a `file://` page cannot instantiate wasm:
 
-      cargo run -p voxelkloud-cli -- serve packages/wasm-build --port 8080
-      open http://127.0.0.1:8080/examples/convert.html
+      voxelkloud serve packages/wasm-build --port 8085
+      open http://127.0.0.1:8085/examples/convert.html
 
-  The build is one SYNCHRONOUS call. This page runs it on the main thread, which
-  is honest for a demonstration and wrong for a product: past a few million
-  points the tab stops painting until it finishes. `@voxelkloud/format-single`
-  ships the worker that fixes that.
+  The build runs in `convert-worker.js`, and that is not an optimisation: a
+  build is one synchronous call into wasm, so on the main thread the tab would
+  freeze solid for as long as the file takes — no spinner, no cancel, because
+  the code that would draw the spinner is the code that is not running.
 -->
 <style>
-  :root { color-scheme: dark; }
+  /* The palette and the mark are the project's own — see brand/README.md and
+     the site's globals.css. Fonts fall back rather than being fetched: this
+     page has to work with no network, which is the entire point of it. */
+  :root {
+    color-scheme: dark;
+    --background: #0b0e0d;
+    --foreground: #e9eee9;
+    --muted: #8c9890;
+    --border: #26302a;
+    --panel: #101512;
+    --accent: #c4f04d;
+    --accent-dim: #718c2e;
+    --font-sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
   body {
-    margin: 0; min-height: 100vh; display: grid; place-items: center;
-    background: #0b0d10; color: #e6e8ea;
-    font: 15px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+    margin: 0;
+    padding: 3rem 1.5rem 5rem;
+    background: var(--background);
+    color: var(--foreground);
+    font: 15px/1.65 var(--font-sans);
+    -webkit-font-smoothing: antialiased;
   }
-  main { width: min(46rem, 90vw); }
-  h1 { font-size: 1.1rem; font-weight: 600; letter-spacing: .02em; margin: 0 0 .25rem; }
-  p.sub { margin: 0 0 1.5rem; color: #8b949e; }
+  main { width: min(52rem, 100%); margin: 0 auto; }
+
+  header { display: flex; align-items: center; gap: .6rem; margin-bottom: 3rem; }
+  header svg { display: block; }
+  header b { font-weight: 600; letter-spacing: -.01em; }
+  header span { color: var(--muted); font: 12px/1 var(--font-mono); letter-spacing: .08em; }
+
+  h1 { font-size: clamp(1.6rem, 4vw, 2.2rem); line-height: 1.15; margin: 0 0 1rem; letter-spacing: -.02em; }
+  h1 em { font-style: normal; color: var(--accent); }
+  .lede { color: var(--muted); max-width: 42rem; margin: 0 0 .9rem; }
+  .lede strong { color: var(--foreground); font-weight: 500; }
+  code { font: .92em var(--font-mono); color: var(--foreground); }
+
+  /* The before/after, which is the whole explanation. */
+  .compare { display: grid; gap: 1px; grid-template-columns: 1fr 1fr; background: var(--border);
+             border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin: 2rem 0; }
+  .compare > div { background: var(--panel); padding: 1.1rem 1.25rem; }
+  .compare h2 { font: 11px/1 var(--font-mono); letter-spacing: .12em; color: var(--muted);
+                margin: 0 0 .7rem; text-transform: uppercase; }
+  .compare p { margin: 0; font-size: 14px; color: var(--muted); }
+  .compare p + p { margin-top: .5rem; }
+  .compare b { color: var(--foreground); font-weight: 500; }
+  @media (max-width: 34rem) { .compare { grid-template-columns: 1fr; } }
+
   #drop {
-    border: 1px dashed #30363d; border-radius: 10px; padding: 3.5rem 2rem;
-    text-align: center; transition: border-color .15s, background .15s;
+    border: 1px dashed var(--border); border-radius: 10px; padding: 3rem 1.5rem;
+    text-align: center; color: var(--muted); transition: border-color .15s, background .15s;
   }
-  #drop.over { border-color: #58a6ff; background: #0d1117; }
+  #drop.over { border-color: var(--accent); background: var(--panel); }
   #drop input { display: none; }
-  label { color: #58a6ff; cursor: pointer; text-decoration: underline; }
-  #log { margin-top: 1.25rem; white-space: pre-wrap; color: #8b949e; min-height: 6rem; }
-  .ok { color: #3fb950; }
-  .fail { color: #f85149; }
-  a.save { display: inline-block; margin-top: .75rem; color: #3fb950; }
+  label { color: var(--accent); cursor: pointer; border-bottom: 1px solid var(--accent-dim); }
+
+  #out { margin-top: 1.5rem; }
+  .row { display: flex; justify-content: space-between; gap: 1.5rem; padding: .45rem 0;
+         border-bottom: 1px solid var(--border); font: 13px/1.5 var(--font-mono); }
+  .row span:first-child { color: var(--muted); }
+  .row span:last-child { text-align: right; }
+  .note { margin: 1.1rem 0 0; color: var(--muted); font-size: 13.5px; }
+  .fail { color: #ff8f7a; font: 13px/1.6 var(--font-mono); white-space: pre-wrap; }
+  .working { color: var(--accent); }
+
+  a.save {
+    display: inline-block; margin-top: 1.4rem; padding: .6rem 1.1rem; border-radius: 8px;
+    background: var(--accent); color: #10160a; font-weight: 600; text-decoration: none;
+  }
+  footer { margin-top: 4rem; color: var(--muted); font-size: 13px; max-width: 42rem; }
+  footer a { color: var(--accent); }
 </style>
 
 <main>
-  <h1>Convert in the page</h1>
-  <p class="sub">
-    LAS, LAZ, PLY, PCD or XYZ in — one <code>.copc.laz</code> out. It never
-    leaves this machine.
+  <header>
+    <!-- Three 7x7 squares stepping up and to the right by (3, -3), middle one
+         filled. Same geometry as brand/mark.svg and the viewer HUD. -->
+    <svg width="22" height="22" viewBox="0 0 13 13" fill="none" aria-hidden="true">
+      <g stroke="#c4f04d" stroke-width="1">
+        <rect x="0.5" y="6.5" width="6" height="6" />
+        <rect x="3.5" y="3.5" width="6" height="6" fill="#c4f04d" />
+        <rect x="6.5" y="0.5" width="6" height="6" />
+      </g>
+    </svg>
+    <b>voxelkloud</b>
+    <span>CONVERT IN THE PAGE</span>
+  </header>
+
+  <h1>A file with no index,<br /><em>given one — in your browser.</em></h1>
+
+  <p class="lede">
+    Drop a <code>.las</code>, <code>.laz</code>, <code>.ply</code>,
+    <code>.pcd</code> or <code>.xyz</code> in. You get a
+    <code>.copc.laz</code> back. <strong>Nothing is uploaded</strong> — the file
+    is read, indexed and written inside this tab, and the server behind this
+    page only ever sent you the page.
   </p>
+
+  <div class="compare">
+    <div>
+      <h2>What you drop in</h2>
+      <p>
+        A LAZ is <b>a list of points</b>. Compressed, in order, and with nothing
+        that says where anything is.
+      </p>
+      <p>
+        So a viewer has to download <b>all of it</b> before it can draw the
+        first point — which is why a 2 GB scan does not open in a browser at
+        all.
+      </p>
+    </div>
+    <div>
+      <h2>What you get back</h2>
+      <p>
+        A COPC is <b>still a LAZ file</b>. Same container, same compression;
+        every tool that read the first one reads this one.
+      </p>
+      <p>
+        What is added is <b>an octree inside it</b>, and a table at the end
+        saying where each node lives. A viewer reads the header, the table, and
+        then only the nodes it can actually see — by HTTP range.
+      </p>
+    </div>
+  </div>
 
   <div id="drop">
     Drop a file here, or <label for="file">choose one<input id="file" type="file" /></label>
   </div>
 
-  <div id="log"></div>
+  <div id="out"></div>
+
+  <footer>
+    <p>
+      Built by <code>@voxelkloud/wasm-build</code> — the same partitioner
+      <code>voxelkloud convert</code> runs on a workstation, compiled to wasm,
+      so a cloud indexed here and the same cloud indexed there are the same
+      tree.
+    </p>
+    <p>
+      The work happens in a worker, which is what lets this page keep painting
+      and keep counting while it runs: a build is one synchronous call into
+      wasm, and on this thread nothing else would happen until it returned. The
+      worker is terminated as soon as the file comes back, so the memory a large
+      build needs — around 1.7 GB at 20 million points — goes with it instead of
+      staying resident for as long as the tab is open.
+    </p>
+    <p>
+      The ceiling is 20 million points. Past that the honest answer is the
+      command line, and the message says so.
+    </p>
+  </footer>
 </main>
 
 <script type="module">
-  import { initBuilder, convertFileToCopc, onBuildProgress } from '../dist/index.js'
-
-  const log = document.getElementById('log')
   const drop = document.getElementById('drop')
-  const say = (text, cls = '') => {
-    log.innerHTML += `<span class="${cls}">${text}</span>\n`
-  }
-
-  await initBuilder()
+  const out = document.getElementById('out')
 
   const bytes = (n) => {
     const units = ['B', 'KiB', 'MiB', 'GiB']
@@ -72,39 +183,72 @@
     while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++ }
     return `${unit === 0 ? n : value.toFixed(1)} ${units[unit]}`
   }
+  const count = (n) => n.toLocaleString('en-US')
+  const row = (label, value) => `<div class="row"><span>${label}</span><span>${value}</span></div>`
 
   async function convert(file) {
-    log.textContent = ''
-    say(`${file.name} — ${bytes(file.size)}`)
+    out.innerHTML = '<p class="note working">reading…</p>'
+    const bytesIn = await file.arrayBuffer()
+    const inputLength = bytesIn.byteLength
 
-    const input = new Uint8Array(await file.arrayBuffer())
-    // Pushed from inside the build, because a build never yields: no timer of
-    // ours could fire while it runs.
-    onBuildProgress((points) => console.log(`${points} points`))
-
+    // One worker per conversion, terminated when it answers. A build holds the
+    // whole cloud in wasm memory and there is no way to hand that back; ending
+    // the thread is what returns it.
+    const worker = new Worker(new URL('./convert-worker.js', import.meta.url), { type: 'module' })
     const started = performance.now()
-    let output
-    try {
-      output = convertFileToCopc(input, undefined)
-    } catch (error) {
-      say(String(error.message ?? error), 'fail')
+
+    const result = await new Promise((resolve) => {
+      worker.onmessage = (event) => {
+        const message = event.data
+        if (message.kind === 'progress') {
+          out.innerHTML = `<p class="note working">indexing… ${count(message.points)} points</p>`
+          return
+        }
+        resolve(message)
+      }
+      worker.onerror = (event) => resolve({ kind: 'error', message: event.message })
+      // Transferred: the file is handed over rather than copied, so a 128 MB
+      // drop does not exist twice while the worker starts.
+      worker.postMessage({ bytes: bytesIn }, [bytesIn])
+    })
+    worker.terminate()
+
+    if (result.kind === 'error') {
+      out.innerHTML = `<p class="fail">${result.message}</p>`
       return
-    } finally {
-      onBuildProgress(undefined)
     }
+
+    const { points, nodes, depth, spacing, open } = result.stats
+    const copc = result.copc
     const seconds = (performance.now() - started) / 1000
-
-    say(`${bytes(output.length)} written in ${seconds.toFixed(1)} s`, 'ok')
-    say(`${(output.length / input.length * 100).toFixed(0)}% of what went in`)
-
     const name = file.name.replace(/\.[^.]+$/, '') + '.copc.laz'
-    const url = URL.createObjectURL(new Blob([output], { type: 'application/octet-stream' }))
+
+    out.innerHTML =
+      row('in', `${file.name} — ${bytes(inputLength)}`) +
+      row('points', count(points)) +
+      row('octree', `${count(nodes)} nodes, ${depth + 1} levels`) +
+      row('spacing at the root', `${spacing.toPrecision(4)} units, halving each level`) +
+      row('out', `${name} — ${bytes(copc.length)}`) +
+      row('took', `${seconds.toFixed(1)} s, on this machine, offline`) +
+      row(
+        'first points cost',
+        `${bytes(open.total)} — ${(open.total / copc.length * 100).toFixed(2)}% of the file`,
+      ) +
+      `<p class="note">
+         That last line is the point of the exercise. To draw something from the
+         file you dropped in, a viewer needed all ${bytes(inputLength)} of it.
+         From this one it needs ${bytes(open.probe)} of header, ${bytes(open.hierarchy)}
+         of hierarchy and ${bytes(open.rootChunk)} for the root node — and then it
+         asks for more only where you look.
+       </p>`
+
+    const url = URL.createObjectURL(new Blob([copc], { type: 'application/octet-stream' }))
     const link = document.createElement('a')
     link.href = url
     link.download = name
     link.textContent = `Save ${name}`
     link.className = 'save'
-    log.append(link)
+    out.append(link)
   }
 
   drop.addEventListener('dragover', (event) => {

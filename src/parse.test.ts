@@ -286,6 +286,6 @@ describe("XYZ column conventions", () => {
     const prose = new TextEncoder().encode(
       "This is a readme.\nIt has words in it.\nNot numbers.",
     );
-    expect(() => buildFromFile(prose)).toThrow(/LAS, LAZ, PLY, PCD or XYZ/);
+    expect(() => buildFromFile(prose)).toThrow(/LAS, LAZ, E57, PLY, PCD or XYZ/);
   });
 });

@@ -1,13 +1,14 @@
 {
   "name": "@voxelkloud/wasm-build",
-  "version": "0.1.0",
-  "description": "Build a streamable octree in the browser from a LAS or LAZ file with no index \u2014 the voxelkloud converter's own partitioner, compiled to wasm.",
+  "version": "0.2.0",
+  "description": "Build a streamable octree in the browser from a LAS, LAZ, E57, PLY, PCD or XYZ file with no index \u2014 the voxelkloud converter's own partitioner, compiled to wasm.",
   "license": "MIT",
   "keywords": [
     "point-cloud",
     "lidar",
     "las",
     "laz",
+    "e57",
     "octree",
     "wasm",
     "rust"

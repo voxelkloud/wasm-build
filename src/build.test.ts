@@ -175,11 +175,11 @@ describe("what it refuses", () => {
 
   it("names every format it tried before giving up", () => {
     // The buffer is text, so the XYZ fallback looked at it too and its first
-    // line did not parse as coordinates. Saying which four were tried beats
+    // line did not parse as coordinates. Saying which five were tried beats
     // "unsupported".
     expect(() =>
       buildFromFile(new TextEncoder().encode("not a las file, nor anything else")),
-    ).toThrow(/LAS, LAZ, PLY, PCD or XYZ/);
+    ).toThrow(/LAS, LAZ, E57, PLY, PCD or XYZ/);
   });
 
   it("refuses a header with a zero-byte record", () => {

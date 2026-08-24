@@ -356,9 +356,9 @@ pub fn build_from_file(
         Some(kind) => return build_from_parsed(bytes, kind, settings),
         None => {
             return Err(JsError::new(
-                "this does not look like a LAS, LAZ, PLY, PCD or XYZ file. The \
-                 first bytes match none of their signatures, and XYZ's first \
-                 line did not parse as coordinates.",
+                "this does not look like a LAS, LAZ, E57, PLY, PCD or XYZ file. \
+                 The first bytes match none of their signatures, and XYZ's \
+                 first line did not parse as coordinates.",
             ))
         }
     }
@@ -659,13 +659,25 @@ fn build_from_parsed(
         Kind::Ply => "PLY",
         Kind::Pcd => "PCD",
         Kind::Xyz => "XYZ",
+        Kind::E57 => "E57",
         Kind::Las => unreachable!("the LAS path handles this"),
     };
 
+    // The only one of these that can fail with something worth reading: PLY,
+    // PCD and XYZ either produce points or do not, while an E57 can be a
+    // perfectly good file this decoder still has something specific to say
+    // about — a bad CRC, an extension it cannot read, more points than a tab
+    // can hold.
+    let mut wkt = None;
     let parsed = match kind {
         Kind::Ply => parse::ply::parse(bytes),
         Kind::Pcd => parse::pcd::parse(bytes),
         Kind::Xyz => parse::xyz::parse(bytes),
+        Kind::E57 => {
+            let read = parse::e57::parse(bytes, MAX_POINTS).map_err(|e| JsError::new(&e))?;
+            wkt = read.wkt;
+            Some(read.points)
+        }
         Kind::Las => None,
     }
     .ok_or_else(|| {
@@ -726,9 +738,10 @@ fn build_from_parsed(
         extent,
         span: options.span,
         max_level: sink.max_level,
-        // None of these formats carries a CRS or an Extra Bytes descriptor.
-        // Saying so with `None` beats inventing one.
-        wkt: None,
+        // PLY, PCD and XYZ carry no CRS at all. E57 has one free-text field
+        // that sometimes holds WKT, and it is passed on when it does — saying
+        // `None` for the rest beats inventing one.
+        wkt,
         geo_key_directory: None,
         geo_ascii: None,
         extra_bytes: None,
