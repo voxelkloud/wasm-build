@@ -699,8 +699,13 @@ fn build_from_parsed(
     report_progress(parsed.len() as u64);
 
     let las = to_las_records(&parsed);
-    let point_count = parsed.len() as u64;
     drop(parsed);
+    let point_count = (las.records.len() / las.stride) as u64;
+    if point_count == 0 {
+        return Err(JsError::new(&format!(
+            "every point in this {name} file has a coordinate that is not a number"
+        )));
+    }
 
     let extent = Bounds {
         min: las.min,

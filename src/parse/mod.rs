@@ -84,8 +84,14 @@ const FORMAT_2_SIZE: usize = 26;
 /// into an `i32` — floored at a millimetre, because no scanner in this tier
 /// measures finer and a smaller scale would only buy overflow.
 pub fn to_las_records(points: &ParsedPoints) -> LasRecords {
-    let n = points.len();
-    let (min, max) = extent(points);
+    let finite = |i: usize| {
+        points.x[i].is_finite() && points.y[i].is_finite() && points.z[i].is_finite()
+    };
+    // A depth camera marks a pixel it could not measure with NaN, and an
+    // organised PCD keeps every one of them. They are not points: quantised,
+    // they would all land on the same corner of the cloud.
+    let kept = (0..points.len()).filter(|&i| finite(i)).count();
+    let (min, max) = extent(points, finite);
 
     let mut scale = [0.001f64; 3];
     for axis in 0..3 {
@@ -105,10 +111,9 @@ pub fn to_las_records(points: &ParsedPoints) -> LasRecords {
     let point_format = if has_color { 2 } else { 0 };
     let stride = if has_color { FORMAT_2_SIZE } else { FORMAT_0_SIZE };
 
-    let mut records = vec![0u8; n * stride];
-    for i in 0..n {
-        let at = i * stride;
-        let record = &mut records[at..at + stride];
+    let mut records = vec![0u8; kept * stride];
+    let sources = (0..points.len()).filter(|&i| finite(i));
+    for (record, i) in records.chunks_exact_mut(stride).zip(sources) {
         for (axis, value) in [points.x[i], points.y[i], points.z[i]].iter().enumerate() {
             let q = ((value - offset[axis]) / scale[axis]).round();
             let q = q.clamp(i32::MIN as f64, i32::MAX as f64) as i32;
@@ -146,13 +151,10 @@ pub fn to_las_records(points: &ParsedPoints) -> LasRecords {
     }
 }
 
-fn extent(points: &ParsedPoints) -> ([f64; 3], [f64; 3]) {
-    if points.is_empty() {
-        return ([0.0; 3], [0.0; 3]);
-    }
+fn extent(points: &ParsedPoints, keep: impl Fn(usize) -> bool) -> ([f64; 3], [f64; 3]) {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
-    for i in 0..points.len() {
+    for i in (0..points.len()).filter(|&i| keep(i)) {
         for (axis, value) in [points.x[i], points.y[i], points.z[i]].iter().enumerate() {
             if *value < min[axis] {
                 min[axis] = *value;
@@ -161,6 +163,9 @@ fn extent(points: &ParsedPoints) -> ([f64; 3], [f64; 3]) {
                 max[axis] = *value;
             }
         }
+    }
+    if min[0] > max[0] {
+        return ([0.0; 3], [0.0; 3]);
     }
     (min, max)
 }

@@ -241,7 +241,7 @@ pub fn parse(bytes: &[u8]) -> Option<ParsedPoints> {
     };
     let intensity = get(Role::Intensity);
 
-    let mut points = ParsedPoints::with_capacity(vertex.count);
+    let mut points = ParsedPoints::with_capacity(vertex.count.min(bytes.len()));
     let mut rgb = Vec::new();
     let mut intensities = Vec::new();
     // 8-bit unless something says otherwise, decided from the DECLARED type

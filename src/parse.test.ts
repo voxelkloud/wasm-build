@@ -289,3 +289,51 @@ describe("XYZ column conventions", () => {
     expect(() => buildFromFile(prose)).toThrow(/LAS, LAZ, E57, PLY, PCD or XYZ/);
   });
 });
+
+describe("files as instruments write them", () => {
+  const text = (...lines: string[]) => new TextEncoder().encode(lines.join("\n"));
+  const PCD = [
+    "VERSION .7",
+    "FIELDS normal x y z",
+    "SIZE 4 4 4 4",
+    "TYPE F F F F",
+    "COUNT 3 1 1 1",
+    "WIDTH 3",
+    "HEIGHT 1",
+  ];
+
+  it("drops the points a depth camera could not measure", () => {
+    const cloud = buildFromFile(text("1 2 3", "nan nan nan", "4 5 6", "7 inf 9"));
+    expect(cloud.pointCount).toBe(2);
+    expect([...cloud.extentBounds]).toEqual([1, 2, 3, 4, 5, 6]);
+    cloud.free();
+  });
+
+  it("says so when none was measured", () => {
+    expect(() => buildFromFile(text(...PCD, "DATA ascii", "0 0 1 nan nan nan"))).toThrow(
+      /not a number/,
+    );
+  });
+
+  it("reads a Leica .pts, which opens with its point count", () => {
+    const cloud = buildFromFile(text("2", "1 2 3 -100 10 20 30", "4 5 6 -90 40 50 60"));
+    expect(cloud.pointCount).toBe(2);
+    expect(cloud.pointFormat).toBe(2);
+    cloud.free();
+  });
+
+  it("counts a PCD field's columns, not its fields", () => {
+    const cloud = buildFromFile(
+      text(...PCD, "DATA ascii", "0 0 1 10 20 30", "0 0 1 11 21 31", "0 0 1 12 22 32"),
+    );
+    expect([...cloud.extentBounds]).toEqual([10, 20, 30, 12, 22, 32]);
+    cloud.free();
+  });
+
+  it("refuses a point count the file cannot hold, rather than trapping", () => {
+    const header = PCD.map((l) => (l === "WIDTH 3" ? "WIDTH 4000000000" : l));
+    const cloud = buildFromFile(text(...header, "DATA ascii", "0 0 1 1 2 3"));
+    expect(cloud.pointCount).toBe(1);
+    cloud.free();
+  });
+});

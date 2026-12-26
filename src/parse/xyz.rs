@@ -42,12 +42,19 @@ pub fn looks_like_xyz(head: &[u8]) -> bool {
     if head.contains(&0) {
         return false;
     }
+    let mut counted = false;
     for line in head.split(|b| *b == b'\n') {
         let text = match std::str::from_utf8(line) {
             Ok(t) => t.trim(),
             Err(_) => return false,
         };
         if text.is_empty() || text.starts_with('#') || text.starts_with("//") {
+            continue;
+        }
+        // A Leica `.pts` opens with its point count, alone on a line. `parse`
+        // drops it with every other row too short to be a point.
+        if !counted && text.bytes().all(|b| b.is_ascii_digit()) {
+            counted = true;
             continue;
         }
         let fields: Vec<&str> = split_row(text).collect();

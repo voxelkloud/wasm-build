@@ -86,7 +86,7 @@ fn parse_header(bytes: &[u8]) -> Option<Header> {
     }
     // POINTS is optional too; WIDTH * HEIGHT is the fallback the spec gives.
     if points == 0 {
-        points = width * height;
+        points = width.checked_mul(height)?;
     }
     if points == 0 {
         return None;
@@ -102,7 +102,11 @@ fn parse_header(bytes: &[u8]) -> Option<Header> {
             count: counts[i],
             offset,
         });
-        offset += sizes[i] * counts[i];
+        offset = sizes[i].checked_mul(counts[i])?.checked_add(offset)?;
+    }
+
+    if offset == 0 {
+        return None;
     }
 
     Some(Header {
@@ -143,29 +147,43 @@ pub fn parse(bytes: &[u8]) -> Option<ParsedPoints> {
     let header = parse_header(bytes)?;
     let index = |name: &str| header.fields.iter().position(|f| f.name == name);
     let (fx, fy, fz) = (index("x")?, index("y")?, index("z")?);
-    let frgb = index("rgb").or_else(|| index("rgba"));
+    // Four packed bytes or nothing: a narrower field is not this convention.
+    let frgb = index("rgb")
+        .or_else(|| index("rgba"))
+        .filter(|&i| header.fields[i].size == 4 && header.fields[i].count > 0);
     let fi = index("intensity");
 
-    let mut points = ParsedPoints::with_capacity(header.points);
+    let mut points = ParsedPoints::with_capacity(header.points.min(bytes.len()));
     let mut rgb = Vec::new();
     let mut intensities = Vec::new();
 
     match header.encoding {
         Encoding::Ascii => {
             let text = std::str::from_utf8(&bytes[header.data_at.min(bytes.len())..]).ok()?;
+            // A field with COUNT n takes n columns, so a field's index is not
+            // its column.
+            let mut columns = Vec::with_capacity(header.fields.len());
+            let mut width = 0usize;
+            for field in &header.fields {
+                columns.push(width);
+                width = width.checked_add(field.count)?;
+            }
             for line in text.lines().take(header.points) {
                 let fields: Vec<&str> = line.split_whitespace().collect();
-                if fields.len() < header.fields.len() {
+                if fields.len() < width {
                     continue;
                 }
-                let value = |i: usize| fields[i].parse::<f64>().unwrap_or(0.0);
+                let value = |i: usize| {
+                    let field = fields.get(columns[i]);
+                    field.and_then(|f| f.parse::<f64>().ok()).unwrap_or(0.0)
+                };
                 points.x.push(value(fx));
                 points.y.push(value(fy));
                 points.z.push(value(fz));
                 if let Some(i) = frgb {
                     // In ascii the packed colour is written as the DECIMAL of
                     // its bit pattern, not as three numbers.
-                    let bits = fields[i].parse::<f64>().unwrap_or(0.0) as u32;
+                    let bits = value(i) as u32;
                     rgb.push(packed_rgb(&bits.to_le_bytes()));
                 }
                 if let Some(i) = fi {
@@ -253,7 +271,9 @@ fn decompress_soa(data: &[u8], header: &Header) -> Option<Vec<u8>> {
 /// copy with a two-length encoding — small enough to read in one sitting, which
 /// is the bar for vendoring anything.
 fn lzf_decompress(input: &[u8], expected: usize) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(expected);
+    // `expected` is a number in the file. LZF cannot expand further than 264
+    // bytes out of 3, so a claim past that is not worth allocating for.
+    let mut out = Vec::with_capacity(expected.min(input.len().saturating_mul(88)));
     let mut at = 0usize;
 
     while at < input.len() {
